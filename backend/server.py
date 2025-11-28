@@ -617,13 +617,33 @@ async def process_meeting_tasks(meeting_id: str):
 
 @api_router.get("/meetings", response_model=List[MeetingSummary])
 async def get_meetings():
-    meetings = await db.meetings.find({}, {"_id": 0}).to_list(1000)
+    # Use aggregation to avoid N+1 query
+    pipeline = [
+        {
+            "$lookup": {
+                "from": "tasks",
+                "localField": "id",
+                "foreignField": "meetingId",
+                "as": "tasks"
+            }
+        },
+        {
+            "$addFields": {
+                "taskCount": {"$size": "$tasks"}
+            }
+        },
+        {
+            "$project": {
+                "tasks": 0,
+                "_id": 0
+            }
+        }
+    ]
+    
+    meetings = await db.meetings.aggregate(pipeline).to_list(1000)
     
     summaries = []
     for meeting in meetings:
-        # Count tasks
-        task_count = await db.tasks.count_documents({"meetingId": meeting['id']})
-        
         if isinstance(meeting.get('date'), str):
             meeting['date'] = datetime.fromisoformat(meeting['date'])
         
@@ -632,7 +652,7 @@ async def get_meetings():
             title=meeting['title'],
             date=meeting['date'],
             status=meeting['status'],
-            taskCount=task_count
+            taskCount=meeting.get('taskCount', 0)
         ))
     
     return summaries
